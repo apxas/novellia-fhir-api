@@ -111,3 +111,9 @@ test('a missing body is a 400', () => withApp({ 'admin.dismiss': {} }, async (ap
   assert.equal(res.status, 400);
   assert.equal(s.calls.length, 0);
 }));
+
+test('GET /admin.html serves the admin page', () => withApp({}, async (api) => {
+  const res = await api.get('/admin.html');
+  assert.equal(res.status, 200);
+  assert.ok(res.text.includes('<title>Novellia admin</title>'));
+}));

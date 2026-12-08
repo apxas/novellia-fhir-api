@@ -1,3 +1,4 @@
+const path = require('path');
 const express = require('express');
 const { patientRoutes } = require('./routes/patients');
 const { recordRoutes } = require('./routes/records');
@@ -13,6 +14,8 @@ function createApp(services) {
   app.use('/patients', patientRoutes(services));
   app.use('/records', recordRoutes(services));
   app.use('/admin', adminRoutes(services));
+  // The admin page (public/admin.html): a thin UI over the endpoints above.
+  app.use(express.static(path.join(__dirname, '..', 'public')));
 
   app.use((req, res) => {
     res.status(404).json({ error: { code: 'not_found', message: `No route for ${req.method} ${req.path}` } });

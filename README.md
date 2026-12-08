@@ -9,6 +9,7 @@ person to review, correct and resubmit through the API.
 - [Run the tests](#run-the-tests)
 - [Using the API](#using-the-api)
 - [Endpoints](#endpoints)
+- [Admin page](#admin-page)
 - [Walkthrough: fixing a held record](#walkthrough-fixing-a-held-record)
 - [How messy data is handled](#how-messy-data-is-handled)
 - [Design](#design)
@@ -251,6 +252,28 @@ Good to know:
   duplicate of it is applied; correct a held patient and that patient's waiting
   records follow.
 
+## Admin page
+
+A small web page for the review-and-correct workflow, at
+<http://localhost:3000/admin.html> once the server is running. It is one static
+file ([public/admin.html](public/admin.html)) with no build step, and it holds
+no logic of its own: every screen reads from, and every button calls, one of
+the endpoints above.
+
+| Screen | What you can do |
+| --- | --- |
+| Review queue | See counts by reason and everything that arrived, filtered by status (held by default). Click an entry to open it. |
+| Entry | See why it was held, the likely patient, the record as received and its status history. Edit the record and **Resubmit**, or **Dismiss** it. |
+| Patients → a patient | Search patients. A patient's page shows what is awaiting review, their summary, and their audit trail. |
+| Records → a record | Filter records. A record's page shows its fields and version history. Edit and **Save as new version**, or **Retract**. |
+
+Every action asks for your name and a note; the name is remembered in the
+browser. After an action the page shows the result, for example `applied`, or
+`held` with the reason if the corrected record still has a problem (your edits
+stay in the box so you can fix them and try again).
+
+Like the admin endpoints, the page has no sign-in.
+
 ## Walkthrough: fixing a held record
 
 On a fresh database, with the sample file loaded.
@@ -401,6 +424,7 @@ src/services/recordService.js   record queries and history
 src/services/patientService.js  patient queries and the summary
 src/services/adminService.js    the review-and-correct workflow
 src/fhir/                       FHIR type list and field reading
+public/admin.html               the admin page: a thin UI over the admin endpoints
 ```
 
 Adding a filter or an endpoint usually means a few lines in a route file and a

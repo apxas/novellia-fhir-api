@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Novellia admin</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; --warn: #b45309; --bad: #b91c1c; --ok: #15803d; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; }
+  header { display: flex; gap: 20px; align-items: baseline; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  header strong { font-size: 16px; }
+  nav a { margin-right: 14px; }
+  nav a.current { font-weight: 600; text-decoration: none; color: inherit; }
+  main { padding: 16px 20px 60px; max-width: 1200px; }
+  a { color: var(--accent); }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  tr.link { cursor: pointer; }
+  tr.link:hover { background: #8881; }
+  .muted { color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .tag { border-radius: 4px; padding: 1px 6px; font-size: 12px; border: 1px solid currentColor; white-space: nowrap; }
+  .held, .applied_with_warnings { color: var(--warn); }
+  .rejected, .entered-in-error { color: var(--bad); }
+  .applied { color: var(--ok); }
+  .dismissed, .superseded, .unchanged { color: var(--muted); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  textarea { width: 100%; min-height: 280px; font: 12px/1.4 ui-monospace, monospace; padding: 8px; }
+  input, select, button { font: inherit; padding: 5px 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .row input.grow { flex: 1; min-width: 240px; }
+  button.danger { color: var(--bad); }
+  .notice { border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 8px 12px; margin: 12px 0; }
+  .notice.error { border-left-color: var(--bad); }
+  .notice.warn { border-left-color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <strong>Novellia admin</strong>
+  <nav>
+    <a href="#/queue" data-nav="queue">Review queue</a>
+    <a href="#/patients" data-nav="patients">Patients</a>
+    <a href="#/records" data-nav="records">Records</a>
+  </nav>
+</header>
+<main id="main"></main>
+
+<script>
+// A thin admin page over the API. It holds no logic of its own: every screen
+// reads from, and every button calls, an endpoint documented in the README.
+
+// ---- helpers ---------------------------------------------------------------
+
+// Builds a DOM element. Text is always inserted as text, never as HTML.
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'onclick' || k === 'onsubmit' || k === 'onchange') el.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    el.append(child instanceof Node ? child : String(child));
+  }
+  return el;
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json && json.error ? json.error.message : `Request failed (${res.status})`);
+  return json;
+}
+const get = (url) => api('GET', url);
+
+const main = document.getElementById('main');
+const show = (...nodes) => main.replaceChildren(...nodes.flat().filter(Boolean));
+const tag = (text) => (text ? h('span', { class: `tag ${text}` }, text) : h('span', { class: 'muted' }, '–'));
+const when = (iso) => (iso ? iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z') : '–');
+const dash = (v) => (v === null || v === undefined || v === '' ? '–' : v);
+const link = (href, text) => h('a', { href }, text);
+const patientLink = (id) => (id ? link(`#/patient/${encodeURIComponent(id)}`, id) : '–');
+const recordLink = (type, id) => link(`#/record/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, `${type}/${id}`);
+const inboundLink = (id) => link(`#/inbound/${id}`, `#${id}`);
+const notice = (text, kind = '') => h('div', { class: `notice ${kind}` }, text);
+const reasonText = (code, detail) => [code, detail].filter(Boolean).join(' — ') || '–';
+const query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+
+function table(headers, rows, { empty = 'Nothing to show.' } = {}) {
+  if (rows.length === 0) return h('p', { class: 'muted' }, empty);
+  return h('table', {},
+    h('thead', {}, h('tr', {}, headers.map((t) => h('th', {}, t)))),
+    h('tbody', {}, rows.map((r) => h('tr', r.href ? { class: 'link', onclick: (e) => { if (e.target.tagName !== 'A') location.hash = r.href; } } : {},
+      r.cells.map((c) => h('td', {}, c))))));
+}
+
+function details(pairs) {
+  return h('dl', {}, pairs.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+}
+
+const valuesText = (record) => (record.values || []).map((v) =>
+  `${record.values.length > 1 ? `${dash(v.display)}: ` : ''}${v.value !== null ? `${v.value} ${v.unit || ''}`.trim() : dash(v.valueText)}`).join(', ');
+
+// The "who and why" fields every admin write needs. The name is remembered between actions.
+function whoAndWhy() {
+  const by = h('input', { placeholder: 'Your name', value: localStorage.getItem('submittedBy') || '', 'aria-label': 'Your name' });
+  const note = h('input', { class: 'grow', placeholder: 'Why are you making this change?', 'aria-label': 'Note' });
+  return {
+    fields: h('div', { class: 'row' }, by, note),
+    read() {
+      if (!by.value.trim() || !note.value.trim()) throw new Error('Your name and a note are both required.');
+      localStorage.setItem('submittedBy', by.value.trim());
+      return { submittedBy: by.value.trim(), note: note.value.trim() };
+    },
+  };
+}
+
+// Runs an admin action; if it fails, shows why in `out`.
+async function act(out, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    out.replaceChildren(notice(err.message, 'error'));
+  }
+  window.scrollTo(0, 0);
+}
+
+// Shows the result of an admin write. The screen is redrawn to show the new state,
+// except when the submission was held: then it is left alone so the edits are not lost.
+async function finish(out, entry, redraw) {
+  const target = entry.status === 'held' ? out : await redraw();
+  target.replaceChildren(outcome(entry));
+}
+
+// Describes the inbound entry that an admin write returns.
+function outcome(entry) {
+  const good = ['applied', 'applied_with_warnings', 'unchanged', 'dismissed'].includes(entry.status);
+  return h('div', { class: `notice ${good ? '' : 'warn'}` },
+    'Result: ', tag(entry.status), ' ', good ? '' : entry.reasonDetail || '', ' — logged as entry ', inboundLink(entry.id), '. ',
+    entry.status === 'held' ? 'It did not pass the checks, so nothing was changed. Your edits are still in the box below.' : '');
+}
+
+// ---- screens ---------------------------------------------------------------
+
+async function queueScreen(params) {
+  const status = params.has('status') ? params.get('status') : 'held';
+  const reason = params.get('reason') || '';
+  const [overview, list] = await Promise.all([
+    get('/admin/overview'),
+    get(`/admin/inbound?${query({ status, reason, limit: 200 })}`),
+  ]);
+  const statuses = ['held', 'applied', 'applied_with_warnings', 'unchanged', 'rejected', 'dismissed', 'superseded'];
+  const select = h('select', { 'aria-label': 'Status', onchange: () => { location.hash = `#/queue?${query({ status: select.value })}`; } },
+    h('option', { value: '' }, 'All statuses'),
+    statuses.map((s) => h('option', { value: s, selected: s === status }, `${s} (${overview.byStatus[s] || 0})`)));
+
+  show(
+    h('h1', {}, 'Review queue'),
+    h('p', { class: 'muted' }, 'Everything that arrived, applied or not. Held entries changed nothing and are waiting for someone to correct or dismiss them.'),
+    h('div', { class: 'chips' }, Object.entries(overview.heldByReason).map(([r, n]) =>
+      h('a', { class: 'chip', href: `#/queue?${query({ status: 'held', reason: r })}` }, `${r}: ${n}`))),
+    h('div', { class: 'row' }, select, reason && h('span', {}, 'Reason: ', h('b', {}, reason), ' ', link(`#/queue?${query({ status })}`, 'clear')),
+      h('span', { class: 'muted' }, `${list.pagination.total} entries${list.pagination.total > list.data.length ? ` (showing first ${list.data.length})` : ''}`)),
+    table(['Entry', 'Record', 'Status', 'Reason', 'Patient', 'Received'], list.data.map((e) => ({
+      href: `#/inbound/${e.id}`,
+      cells: [
+        `#${e.id}`,
+        e.resourceType ? `${e.resourceType}/${e.resourceId}` : h('span', { class: 'muted' }, 'unreadable'),
+        tag(e.status),
+        h('span', {}, h('div', {}, dash(e.reasonCode)), h('div', { class: 'muted' }, e.reasonDetail || '')),
+        e.patientId ? patientLink(e.patientId) : e.likelyPatientId ? h('span', {}, 'likely ', patientLink(e.likelyPatientId)) : '–',
+        when(e.receivedAt),
+      ],
+    })), { empty: 'No entries with this status.' }),
+  );
+}
+
+async function inboundScreen(id) {
+  const e = await get(`/admin/inbound/${id}`);
+  let pretty = e.rawText;
+  try { pretty = JSON.stringify(JSON.parse(e.rawText), null, 2); } catch { /* not JSON: show as received */ }
+  const out = h('div');
+  const nodes = [
+    h('p', {}, link('#/queue', '← Review queue')),
+    h('h1', {}, `Entry #${e.id} `, tag(e.status)),
+    details([
+      ['Record', e.resourceType ? `${e.resourceType}/${e.resourceId}` : 'unreadable'],
+      ['Reason', h('span', {}, h('b', {}, dash(e.reasonCode)), e.reasonDetail ? ` — ${e.reasonDetail}` : '')],
+      ['Patient', e.patientId ? patientLink(e.patientId) : '–'],
+      e.likelyPatientId && ['Likely patient', h('span', {}, patientLink(e.likelyPatientId), ' (id differs only by upper/lower case)')],
+      ['Source', e.loadId ? `file load ${e.loadId}, line ${e.lineNumber}` : `submitted by ${dash(e.submittedBy)}`],
+      e.note && ['Note', e.note],
+      e.correctsInboundId && ['Corrects', inboundLink(e.correctsInboundId)],
+      ['Received', when(e.receivedAt)],
+      ['Resolved', when(e.resolvedAt)],
+    ]),
+  ];
+
+  if (e.status === 'held') {
+    const box = h('textarea', { spellcheck: 'false', 'aria-label': 'Record' }, pretty);
+    const who = whoAndWhy();
+    nodes.push(
+      h('h2', {}, 'Correct and resubmit'),
+      h('p', { class: 'muted' }, 'Edit the record below and resubmit it. It goes through the same checks again; this entry is closed only if the corrected record is accepted.'),
+      box, who.fields,
+      h('div', { class: 'row' },
+        h('button', { onclick: () => act(out, async () => {
+          let resource;
+          try { resource = JSON.parse(box.value); } catch (err) { throw new Error(`The record is not valid JSON: ${err.message}`); }
+          const created = await api('POST', `/admin/inbound/${id}/correction`, { resource, ...who.read() });
+          await finish(out, created, () => inboundScreen(id));
+        }) }, 'Resubmit corrected record'),
+        h('button', { class: 'danger', onclick: () => act(out, async () => {
+          const closed = await api('POST', `/admin/inbound/${id}/dismiss`, who.read());
+          await finish(out, closed, () => inboundScreen(id));
+        }) }, 'Dismiss without applying')),
+    );
+  } else {
+    nodes.push(h('h2', {}, 'As received'), h('textarea', { readonly: true, 'aria-label': 'Record as received' }, pretty));
+    if (e.resourceType && ['applied', 'applied_with_warnings', 'unchanged'].includes(e.status)) {
+      nodes.push(h('p', {}, 'Live record: ', recordLink(e.resourceType, e.resourceId)));
+    }
+  }
+
+  nodes.push(
+    h('h2', {}, 'Status history'),
+    table(['When', 'Status', 'Reason', 'By'], e.events.map((ev) => ({
+      cells: [when(ev.occurredAt), tag(ev.status), reasonText(ev.reasonCode, ev.reasonDetail), dash(ev.actor)],
+    }))),
+    h('h2', {}, 'Corrections submitted for this entry'),
+    table(['Entry', 'Status', 'Reason', 'By', 'Note'], e.corrections.map((c) => ({
+      href: `#/inbound/${c.id}`, cells: [`#${c.id}`, tag(c.status), dash(c.reasonCode), dash(c.submittedBy), dash(c.note)],
+    })), { empty: 'None.' }),
+  );
+  // Keep a result message (from an action that re-rendered this screen) at the top.
+  show(nodes.slice(0, 2), out, nodes.slice(2));
+  return out;
+}
+
+async function patientsScreen(params) {
+  const name = params.get('name') || '';
+  const list = await get(`/patients?${query({ name, limit: 200 })}`);
+  const input = h('input', { class: 'grow', placeholder: 'Search by name', value: name, 'aria-label': 'Name' });
+  show(
+    h('h1', {}, 'Patients'),
+    h('form', { class: 'row', onsubmit: (ev) => { ev.preventDefault(); location.hash = `#/patients?${query({ name: input.value.trim() })}`; } },
+      input, h('button', {}, 'Search'), h('span', { class: 'muted' }, `${list.pagination.total} patients`)),
+    table(['Id', 'Name', 'Gender', 'Born'], list.data.map((p) => ({
+      href: `#/patient/${encodeURIComponent(p.id)}`, cells: [p.id, dash(p.name), dash(p.gender), dash(p.birthDate)],
+    })), { empty: 'No patients match.' }),
+  );
+}
+
+async function patientScreen(id) {
+  const path = encodeURIComponent(id);
+  const [s, audit] = await Promise.all([get(`/patients/${path}/summary`), get(`/admin/patients/${path}/audit`)]);
+  const records = (items, extra) => table(['Record', 'What', extra ? 'Value' : 'Status', 'Date'], items.map((r) => ({
+    href: `#/record/${r.resourceType}/${encodeURIComponent(r.id)}`,
+    cells: [`${r.resourceType}/${r.id}`, r.display || h('span', { class: 'muted' }, 'unspecified'), extra ? extra(r) : tag(r.status), dash(r.date)],
+  })), { empty: 'None.' });
+
+  show(
+    h('p', {}, link('#/patients', '← Patients')),
+    h('h1', {}, dash(s.patient.name)),
+    details([['Id', s.patient.id], ['Gender', dash(s.patient.gender)], ['Born', dash(s.patient.birthDate)],
+      ['Records', link(`#/records?${query({ patientId: id })}`, 'all records for this patient')]]),
+    h('h2', {}, `Awaiting review (${s.awaitingReview.length})`),
+    s.awaitingReview.length > 0 && h('p', { class: 'muted' }, 'Held records that name this patient. They are not part of the lists below until someone corrects them.'),
+    table(['Entry', 'Record', 'What', 'Reason', 'Date'], s.awaitingReview.map((a) => ({
+      href: `#/inbound/${a.inboundId}`,
+      cells: [`#${a.inboundId}`, `${a.resourceType}/${a.resourceId}`, dash(a.display), [h('b', {}, a.reason), a.detail ? ` — ${a.detail}` : ''], dash(a.date)],
+    })), { empty: 'Nothing is held for this patient.' }),
+    h('h2', {}, 'Active conditions'), records(s.activeConditions),
+    h('h2', {}, 'Active medications'), records(s.activeMedications),
+    h('h2', {}, 'Latest result for each test'), records(s.latestObservations, valuesText),
+    h('h2', {}, 'Recent procedures'), records(s.recentProcedures),
+    h('h2', {}, `Audit trail (${audit.events.length} events, oldest first)`),
+    table(['When', 'What happened', 'Record', 'Entry', 'By'], audit.events.map((ev) => ({
+      cells: [
+        when(ev.at),
+        ev.kind === 'version'
+          ? `version ${ev.version} ${ev.changeType}`
+          : h('span', {}, 'received: ', tag(ev.status), ev.reasonCode ? ` ${ev.reasonCode}` : ''),
+        dash(ev.resourceType && `${ev.resourceType}/${ev.resourceId}`),
+        inboundLink(ev.inboundId),
+        dash(ev.kind === 'version' ? ev.submittedBy || 'system' : ev.actor),
+      ],
+    }))),
+  );
+}
+
+async function recordsScreen(params) {
+  const filters = { type: params.get('type') || '', patientId: params.get('patientId') || '', status: params.get('status') || '', code: params.get('code') || '' };
+  const list = await get(`/records?${query({ ...filters, limit: 200 })}`);
+  const inputs = Object.fromEntries(Object.entries({ type: 'Type, e.g. Observation', patientId: 'Patient id', status: 'Status', code: 'Code' })
+    .map(([k, placeholder]) => [k, h('input', { placeholder, value: filters[k], 'aria-label': placeholder })]));
+  show(
+    h('h1', {}, 'Records'),
+    h('form', { class: 'row', onsubmit: (ev) => {
+      ev.preventDefault();
+      location.hash = `#/records?${query(Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()])))}`;
+    } }, Object.values(inputs), h('button', {}, 'Filter'), link('#/records', 'clear')),
+    h('p', { class: 'muted' }, `${list.pagination.total} records${list.pagination.total > list.data.length ? ` (showing first ${list.data.length})` : ''}. `, list.filtersApplied.join(' ')),
+    table(['Record', 'Patient', 'What', 'Value', 'Status', 'Date', 'Ver.'], list.data.map((r) => ({
+      href: `#/record/${r.resourceType}/${encodeURIComponent(r.id)}`,
+      cells: [`${r.resourceType}/${r.id}`, patientLink(r.patientId), dash(r.display), valuesText(r) || '–', tag(r.status), dash(r.date), r.version],
+    })), { empty: 'No records match.' }),
+  );
+}
+
+async function recordScreen(type, id) {
+  const base = `/records/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
+  const [r, history] = await Promise.all([get(`${base}?includeRaw=true`), get(`${base}/history`)]);
+  const box = h('textarea', { spellcheck: 'false', 'aria-label': 'Record' }, JSON.stringify(r.raw, null, 2));
+  const who = whoAndWhy();
+  const out = h('div');
+  const adminBase = `/admin${base}`;
+  show(
+    h('p', {}, link('#/records', '← Records')),
+    h('h1', {}, `${r.resourceType}/${r.id} `, r.status ? tag(r.status) : ''),
+    out,
+    details([
+      ['Patient', patientLink(r.patientId)],
+      ['What', h('span', {}, r.display || h('span', { class: 'muted' }, 'unspecified'),
+        r.codeDisplay && r.codeDisplay !== r.display ? h('span', { class: 'muted' }, ` (code says: ${r.codeDisplay})`) : '')],
+      ['Code', r.code ? `${r.code}  ${r.codeSystem || ''}` : '–'],
+      r.values && r.values.length > 0 && ['Value', valuesText(r)],
+      ['Date', dash(r.date)],
+      ['Version', `${r.version}, updated ${when(r.updatedAt)}`],
+      r.warnings.length > 0 && ['Warnings', r.warnings.map((w) => h('span', { class: 'tag applied_with_warnings' }, w))],
+    ]),
+    h('h2', {}, 'Update or retract'),
+    h('p', { class: 'muted' }, 'Updating saves the record below as a new version, after the same checks as incoming data. Retracting marks it entered-in-error; nothing is deleted.'),
+    box, who.fields,
+    h('div', { class: 'row' },
+      h('button', { onclick: () => act(out, async () => {
+        let resource;
+        try { resource = JSON.parse(box.value); } catch (err) { throw new Error(`The record is not valid JSON: ${err.message}`); }
+        const entry = await api('PUT', adminBase, { resource, ...who.read() });
+        await finish(out, entry, () => recordScreen(type, id));
+      }) }, 'Save as new version'),
+      r.status !== 'entered-in-error' && h('button', { class: 'danger', onclick: () => act(out, async () => {
+        const entry = await api('POST', `${adminBase}/retract`, who.read());
+        await finish(out, entry, () => recordScreen(type, id));
+      }) }, 'Retract (entered in error)')),
+    h('h2', {}, 'History'),
+    table(['Version', 'Change', 'When', 'By', 'Note', 'Entry'], history.data.map((v) => ({
+      cells: [v.version, v.changeType, when(v.changedAt), dash(v.submittedBy || 'system'), dash(v.note), inboundLink(v.inboundId)],
+    }))),
+  );
+  return out;
+}
+
+// ---- routing ---------------------------------------------------------------
+
+async function route() {
+  const [path, search = ''] = (location.hash.slice(1) || '/queue').split('?');
+  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  const params = new URLSearchParams(search);
+  for (const a of document.querySelectorAll('[data-nav]')) {
+    const nav = a.dataset.nav;
+    a.classList.toggle('current', parts[0] === nav || (nav === 'queue' && parts[0] === 'inbound')
+      || (nav === 'patients' && parts[0] === 'patient') || (nav === 'records' && parts[0] === 'record'));
+  }
+  try {
+    if (parts[0] === 'inbound' && parts[1]) await inboundScreen(parts[1]);
+    else if (parts[0] === 'patients') await patientsScreen(params);
+    else if (parts[0] === 'patient' && parts[1]) await patientScreen(parts[1]);
+    else if (parts[0] === 'records') await recordsScreen(params);
+    else if (parts[0] === 'record' && parts[2]) await recordScreen(parts[1], parts[2]);
+    else await queueScreen(params);
+  } catch (err) {
+    show(notice(err.message, 'error'));
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>
