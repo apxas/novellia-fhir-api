@@ -148,3 +148,43 @@ test('a DocumentReference inlines text from its Binary, whichever comes first', 
     { resourceType: 'Binary', id: 'b1', contentType: 'text/plain', data: Buffer.from('note text').toString('base64') });
   assert.equal(s.records.get('DocumentReference', 'd1', {}).attachments[0].text, 'note text');
 });
+
+test('G11: the same record twice in one load is applied once, then unchanged, even with keys in another order', () => {
+  const s = realServices();
+  const reordered = JSON.stringify(Object.fromEntries(Object.entries(observation()).reverse()));
+  const r = s.ingest.loadLines([...lines(patient(), observation()), reordered], 'test');
+  assert.deepEqual([r.counts.applied, r.counts.unchanged], [2, 1]);
+  assert.equal(s.records.get('Observation', 'obs-1', {}).version, 1);
+});
+
+test('G8a: another FHIR type may have no patient, or point at something that is not a patient', () => {
+  const s = realServices();
+  s.ingest.loadLines(lines(
+    { resourceType: 'Organization', id: 'org-1', name: 'Clinic' },
+    { resourceType: 'Flag', id: 'flag-1', status: 'active', code: { text: 'Fall risk' }, subject: { reference: 'Location/ward-3' } },
+    { resourceType: 'Flag', id: 'flag-2', status: 'active', code: { text: 'Fall risk' }, subject: { reference: 'Patient/nobody' } },
+  ), 'test');
+  const status = Object.fromEntries(s.admin.listInbound({ limit: 200, offset: 0 }).data.map((e) => [e.resourceId, [e.status, e.reasonCode]]));
+  assert.deepEqual(status['org-1'], ['applied_with_warnings', 'unsupported_type']);
+  assert.deepEqual(status['flag-1'], ['applied_with_warnings', 'unsupported_type']);
+  assert.deepEqual(status['flag-2'], ['held', 'patient_ref_unresolved']);
+});
+
+test('G10: a record that arrived before its held patient is re-labelled as waiting on that patient', () => {
+  const s = realServices();
+  s.ingest.loadLines(lines(observation(), patient({ birthDate: 'unknown' })), 'test');
+  const obs = s.admin.listInbound({ limit: 200, offset: 0 }).data.find((e) => e.resourceId === 'obs-1');
+  assert.equal(obs.reasonCode, 'waiting_on_patient');
+  assert.deepEqual(s.admin.getInbound(obs.id).events.map((e) => e.reasonCode), ['patient_ref_unresolved', 'waiting_on_patient']);
+});
+
+test('oddly-shaped fields never stop a load', () => {
+  const s = realServices();
+  const r = s.ingest.loadLines(lines(patient(), 'null', '[]', '5',
+    observation({ id: 'a', code: 'text' }), observation({ id: 'b', subject: 'Patient/jane-doe' }),
+    observation({ id: 'c', component: [null, 7, { code: null }] }), observation({ id: 'd', valueQuantity: 'high' }),
+    patient({ id: 'p2', name: 'Jane' }), { resourceType: 'Condition', id: 'e', subject: { reference: 5 } }), 'test');
+  assert.equal(r.counts.rejected, 3);
+  assert.equal(Object.values(r.counts).reduce((a, b) => a + b, 0), 10);
+  assert.ok(s.records.search({ limit: 200, offset: 0 }).data.length > 0);
+});

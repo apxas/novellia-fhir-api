@@ -132,3 +132,27 @@ test('patientAudit: a time-ordered trail of what arrived and what changed', () =
   assert.deepEqual(times, [...times].sort());
   assert.equal(s.admin.patientAudit('nobody'), null);
 });
+
+test('an admin update with identical content is unchanged and adds no version', () => {
+  const s = loadedServices();
+  const same = s.records.get('Procedure', 'proc-jd-1', { includeRaw: true }).raw;
+  assert.equal(s.admin.updateRecord('Procedure', 'proc-jd-1', { resource: same, ...who }).status, 'unchanged');
+  assert.equal(s.records.history('Procedure', 'proc-jd-1').length, 1);
+});
+
+test('an admin update that fails the gate is held and leaves the live record alone', () => {
+  const s = loadedServices();
+  const bad = s.records.get('Procedure', 'proc-jd-1', { includeRaw: true }).raw;
+  bad.performedDateTime = 'June 2024';
+  const entry = s.admin.updateRecord('Procedure', 'proc-jd-1', { resource: bad, ...who });
+  assert.deepEqual([entry.status, entry.reasonCode], ['held', 'invalid_date']);
+  assert.equal(s.records.get('Procedure', 'proc-jd-1', {}).version, 1);
+});
+
+test('retract: refused for a patient, for a record already retracted, and for an unknown record', () => {
+  const s = loadedServices();
+  assert.throws(() => s.admin.retractRecord('Patient', 'jane-doe', who), { status: 409 });
+  s.admin.retractRecord('Procedure', 'proc-jd-1', who);
+  assert.throws(() => s.admin.retractRecord('Procedure', 'proc-jd-1', who), { status: 409 });
+  assert.throws(() => s.admin.retractRecord('Procedure', 'nope', who), { status: 404 });
+});

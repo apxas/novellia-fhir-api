@@ -9,5 +9,14 @@ if (config.dbPath !== ':memory:') fs.mkdirSync(path.dirname(config.dbPath), { re
 const db = openDb(config.dbPath);
 console.log(`Database: ${config.dbPath}`);
 
-// Loading the data file at startup comes with the services (stage 4).
-createApp(createServices(db)).listen(config.port, () => console.log(`Listening on http://localhost:${config.port}`));
+const services = createServices(db);
+
+// Load the data file on every start. Lines already loaded are skipped, so restarts are harmless.
+if (fs.existsSync(config.dataFile)) {
+  const { counts } = services.ingest.loadFile(config.dataFile);
+  console.log(`Loaded ${path.basename(config.dataFile)}:`, JSON.stringify(counts));
+} else {
+  console.warn(`Data file not found: ${config.dataFile} (set DATA_FILE to point at one)`);
+}
+
+createApp(services).listen(config.port, () => console.log(`Listening on http://localhost:${config.port}`));

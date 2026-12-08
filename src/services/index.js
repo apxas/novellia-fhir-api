@@ -1,17 +1,15 @@
-const { notImplemented } = require('../errors');
+const { createIngestService } = require('./ingestService');
+const { createRecordService } = require('./recordService');
+const { createPatientService } = require('./patientService');
+const { createAdminService } = require('./adminService');
 
-// The contract between routes and services (see docs/PLAN.md section 6).
-// Stage 2: every method throws until the services are built.
-const stub = (name, methods) =>
-  Object.fromEntries(methods.map((m) => [m, () => { throw notImplemented(`${name}.${m}`); }]));
-
-function createServices(db) { // eslint-disable-line no-unused-vars
-  return {
-    ingest: stub('ingest', ['loadFile', 'loadLines']),
-    patients: stub('patients', ['list', 'get', 'summary', 'awaitingReview']),
-    records: stub('records', ['search', 'get', 'history']),
-    admin: stub('admin', ['listInbound', 'getInbound', 'correct', 'dismiss', 'updateRecord', 'retractRecord', 'overview', 'patientAudit']),
-  };
+// Builds the services the routes use (see docs/PLAN.md section 6).
+function createServices(db) {
+  const ingest = createIngestService(db);
+  const records = createRecordService(db);
+  const patients = createPatientService(db, records);
+  const admin = createAdminService(db, ingest);
+  return { ingest, records, patients, admin };
 }
 
 module.exports = { createServices };

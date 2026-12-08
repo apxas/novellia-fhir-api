@@ -50,6 +50,18 @@ Earlier solo attempt (not the basis for this build): `../Novellia-claude-1`.
 
 Expected for the sample file: **122 applied, 1 applied with warnings, 6 held, 0 rejected.**
 
+Details settled while building the services (stage 4):
+
+- Safety net: if the gate itself throws on a record, the record is held as `processing_error` rather than stopping the load.
+- Duplicate check (G3/G4) applies to any type with a patient, a code and a date. Live records marked `entered-in-error` do not
+  count as a twin, and an incoming `entered-in-error` record is not checked.
+- Replay re-labels a held record if its reason has changed (e.g. `patient_ref_unresolved` → `waiting_on_patient`), with an event.
+- A Patient's own record carries its own id as `patient_id`, so its versions appear in its audit trail.
+- An admin update goes through the gate like anything else: it can come back `held` or `unchanged`. A retraction also goes through the gate.
+- Patient and Binary cannot be retracted (FHIR gives them no `entered-in-error` status): 409.
+- `from` / `to` compare the first 10 characters of the stored date; records without a date are excluded when either is given.
+- For an applied-with-warnings inbound entry, `reason_code` holds the first warning code.
+
 Supported types (patient link required): Condition, Observation, MedicationRequest,
 Procedure, DocumentReference. Also Patient and Binary (no patient link).
 DocumentReference inlines `text/*` content from its Binary.
@@ -172,8 +184,8 @@ test/e2e.test.js         real app + real services + sample file
 - [x] 2. Tests: API contract tests, service tests, e2e test; service skeletons that throw "not implemented". Expect failures. → checkpoint → commit
   - Tests use their own dataset (`test/dataset.js`: 20 records → 14 applied, 1 with warnings, 5 held), not the take-home file. Only `test/sample-file.test.js` reads the take-home file (122 / 1 / 6 / 0) and skips itself if the file is absent.
 - [x] 3. APIs: routes, validation, error handling, wired to skeleton services. Expect API tests green, service/e2e tests red. → checkpoint → commit
-- [ ] 4. Services: gate, ingest, replay, queries, admin actions. Expect all green. List any test changes. → checkpoint → commit
-- [ ] 5. README (run, curl examples, design, limitations, auth approach, tools used).
+- [x] 4. Services: gate, ingest, replay, queries, admin actions. Expect all green. List any test changes. → checkpoint → commit
+- [x] 5. README (run, curl examples, design, limitations, auth approach, tools used).
 
 ## 8. Known limitations to document
 
