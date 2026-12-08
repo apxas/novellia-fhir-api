@@ -168,8 +168,9 @@ test/e2e.test.js         real app + real services + sample file
 
 ## 7. Build stages (check with the user before every commit)
 
-- [ ] 1. Infrastructure: git init, package.json, Express app with `/health`, config, db + schema, Dockerfile, README stub. → checkpoint → commit
-- [ ] 2. Tests: API contract tests, service tests, e2e test; service skeletons that throw "not implemented". Expect failures. → checkpoint → commit
+- [x] 1. Infrastructure: git init, package.json, Express app with `/health`, config, db + schema, Dockerfile, README stub. → checkpoint → commit
+- [x] 2. Tests: API contract tests, service tests, e2e test; service skeletons that throw "not implemented". Expect failures. → checkpoint → commit
+  - Tests use their own dataset (`test/dataset.js`: 20 records → 14 applied, 1 with warnings, 5 held), not the take-home file. Only `test/sample-file.test.js` reads the take-home file (122 / 1 / 6 / 0) and skips itself if the file is absent.
 - [ ] 3. APIs: routes, validation, error handling, wired to skeleton services. Expect API tests green, service/e2e tests red. → checkpoint → commit
 - [ ] 4. Services: gate, ingest, replay, queries, admin actions. Expect all green. List any test changes. → checkpoint → commit
 - [ ] 5. README (run, curl examples, design, limitations, auth approach, tools used).
