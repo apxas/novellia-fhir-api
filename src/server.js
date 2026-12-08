@@ -19,4 +19,14 @@ if (fs.existsSync(config.dataFile)) {
   console.warn(`Data file not found: ${config.dataFile} (set DATA_FILE to point at one)`);
 }
 
-createApp(services).listen(config.port, () => console.log(`Listening on http://localhost:${config.port}`));
+// Express 5 calls this with an error if the server could not start listening (e.g. the port is taken).
+createApp(services).listen(config.port, (err) => {
+  if (err) {
+    const why = err.code === 'EADDRINUSE'
+      ? `port ${config.port} is already in use by another program. Stop it, or pick another port: PORT=3001 npm start`
+      : err.message;
+    console.error(`Could not start: ${why}`);
+    process.exit(1);
+  }
+  console.log(`Listening on http://localhost:${config.port}`);
+});
