@@ -32,7 +32,7 @@
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
   dt { color: var(--muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
-  textarea { width: 100%; min-height: 280px; font: 12px/1.4 ui-monospace, monospace; padding: 8px; }
+  textarea { width: 100%; min-height: 120px; font: 12px/1.4 ui-monospace, monospace; padding: 8px; }
   input, select, button { font: inherit; padding: 5px 8px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
   .row input.grow { flex: 1; min-width: 240px; }
@@ -94,8 +94,19 @@ const link = (href, text) => h('a', { href }, text);
 const patientLink = (id) => (id ? link(`#/patient/${encodeURIComponent(id)}`, id) : '–');
 const recordLink = (type, id) => link(`#/record/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, `${type}/${id}`);
 const inboundLink = (id) => link(`#/inbound/${id}`, `#${id}`);
+// A monospace box for a record, tall enough to show all of it (up to 60 lines; longer records scroll).
+const recordBox = (text, attrs = {}) => h('textarea', { spellcheck: 'false', rows: Math.min(text.split('\n').length + 1, 60), ...attrs }, text);
 const notice = (text, kind = '') => h('div', { class: `notice ${kind}` }, text);
 const reasonText = (code, detail) => [code, detail].filter(Boolean).join(' — ') || '–';
+// Previous / Next links for a paged list. `hrefFor(offset)` builds the link for another page.
+function pager({ total, limit, offset }, hrefFor) {
+  if (total === 0) return null;
+  const last = Math.min(offset + limit, total);
+  return h('div', { class: 'row' },
+    h('span', { class: 'muted' }, `Showing ${offset + 1}–${last} of ${total}`),
+    offset > 0 && link(hrefFor(Math.max(0, offset - limit)), '← Previous'),
+    last < total && link(hrefFor(offset + limit), 'Next →'));
+}
 const query = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
 
 function table(headers, rows, { empty = 'Nothing to show.' } = {}) {
@@ -209,7 +220,7 @@ async function inboundScreen(id) {
   ];
 
   if (e.status === 'held') {
-    const box = h('textarea', { spellcheck: 'false', 'aria-label': 'Record' }, pretty);
+    const box = recordBox(pretty, { 'aria-label': 'Record' });
     const who = whoAndWhy();
     nodes.push(
       h('h2', {}, 'Correct and resubmit'),
@@ -228,7 +239,7 @@ async function inboundScreen(id) {
         }) }, 'Dismiss without applying')),
     );
   } else {
-    nodes.push(h('h2', {}, 'As received'), h('textarea', { readonly: true, 'aria-label': 'Record as received' }, pretty));
+    nodes.push(h('h2', {}, 'As received'), recordBox(pretty, { readonly: true, 'aria-label': 'Record as received' }));
     if (e.resourceType && ['applied', 'applied_with_warnings', 'unchanged'].includes(e.status)) {
       nodes.push(h('p', {}, 'Live record: ', recordLink(e.resourceType, e.resourceId)));
     }
@@ -271,6 +282,12 @@ async function patientScreen(id) {
     cells: [`${r.resourceType}/${r.id}`, r.display || h('span', { class: 'muted' }, 'unspecified'), extra ? extra(r) : tag(r.status), dash(r.date)],
   })), { empty: 'None.' });
 
+  // A capped section: says how many there are in all and links to the full, filterable list.
+  const section = (title, items, total, listFilters) => [
+    h('h2', {}, title, total > 0 && h('span', { class: 'muted' }, ` — showing ${items.length} of ${total}, `, link(`#/records?${query(listFilters)}`, 'see all'))),
+    records(items),
+  ];
+
   show(
     h('p', {}, link('#/patients', '← Patients')),
     h('h1', {}, dash(s.patient.name)),
@@ -285,14 +302,19 @@ async function patientScreen(id) {
     h('h2', {}, 'Active conditions'), records(s.activeConditions),
     h('h2', {}, 'Active medications'), records(s.activeMedications),
     h('h2', {}, 'Latest result for each test'), records(s.latestObservations, valuesText),
-    h('h2', {}, 'Recent procedures'), records(s.recentProcedures),
+    section('Recent procedures', s.recentProcedures, s.totals.recentProcedures, { patientId: id, type: 'Procedure' }),
+    section('Recent documents', s.recentDocuments, s.totals.recentDocuments, { patientId: id, type: 'DocumentReference' }),
+    section('Other records', s.otherRecords, s.totals.otherRecords, { patientId: id, other: '1' }),
     h('h2', {}, `Audit trail (${audit.events.length} events, oldest first)`),
-    table(['When', 'What happened', 'Record', 'Entry', 'By'], audit.events.map((ev) => ({
+    table(['When', 'What happened', 'Record', 'Entry', 'By'], audit.events.map((ev, i, all) => ({
       cells: [
         when(ev.at),
         ev.kind === 'version'
           ? `version ${ev.version} ${ev.changeType}`
-          : h('span', {}, 'received: ', tag(ev.status), ev.reasonCode ? ` ${ev.reasonCode}` : ''),
+          : h('span', {},
+            // Events are oldest first, so an entry's first event is when it arrived; any later one is a change of status.
+            all.findIndex((e) => e.kind === 'inbound' && e.inboundId === ev.inboundId) === i ? 'received: ' : 'status changed to ',
+            tag(ev.status), ev.reasonCode ? ` ${ev.reasonCode}` : ''),
         dash(ev.resourceType && `${ev.resourceType}/${ev.resourceId}`),
         inboundLink(ev.inboundId),
         dash(ev.kind === 'version' ? ev.submittedBy || 'system' : ev.actor),
@@ -302,28 +324,46 @@ async function patientScreen(id) {
 }
 
 async function recordsScreen(params) {
-  const filters = { type: params.get('type') || '', patientId: params.get('patientId') || '', status: params.get('status') || '', code: params.get('code') || '' };
-  const list = await get(`/records?${query({ ...filters, limit: 200 })}`);
-  const inputs = Object.fromEntries(Object.entries({ type: 'Type, e.g. Observation', patientId: 'Patient id', status: 'Status', code: 'Code' })
-    .map(([k, placeholder]) => [k, h('input', { placeholder, value: filters[k], 'aria-label': placeholder })]));
+  const PAGE = 50;
+  const names = ['type', 'patientId', 'status', 'code', 'from', 'to'];
+  const filters = Object.fromEntries(names.map((k) => [k, params.get(k) || '']));
+  const other = params.get('other') === '1' && filters.patientId !== '';
+  const offset = Number(params.get('offset')) || 0;
+  // "Other types" is a patient collection: every type without a section of its own on the patient page.
+  const { patientId, ...rest } = filters;
+  const list = other
+    ? await get(`/patients/${encodeURIComponent(patientId)}/other?${query({ ...rest, limit: PAGE, offset })}`)
+    : await get(`/records?${query({ ...filters, limit: PAGE, offset })}`);
+
+  const labels = { type: 'Type, e.g. Observation', patientId: 'Patient id', status: 'Status', code: 'Code', from: 'From (YYYY-MM-DD)', to: 'To (YYYY-MM-DD)' };
+  const inputs = Object.fromEntries(names.map((k) => [k, h('input', { placeholder: labels[k], value: filters[k], 'aria-label': labels[k] })]));
+  const otherBox = h('input', { type: 'checkbox', id: 'other', checked: other });
+  const hrefFor = (values, newOffset) => `#/records?${query({ ...values, other: values.other ? '1' : '', offset: newOffset || '' })}`;
+
   show(
     h('h1', {}, 'Records'),
     h('form', { class: 'row', onsubmit: (ev) => {
       ev.preventDefault();
-      location.hash = `#/records?${query(Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()])))}`;
-    } }, Object.values(inputs), h('button', {}, 'Filter'), link('#/records', 'clear')),
-    h('p', { class: 'muted' }, `${list.pagination.total} records${list.pagination.total > list.data.length ? ` (showing first ${list.data.length})` : ''}. `, list.filtersApplied.join(' ')),
+      const values = Object.fromEntries(names.map((k) => [k, inputs[k].value.trim()]));
+      location.hash = hrefFor({ ...values, other: otherBox.checked }, 0);
+    } }, Object.values(inputs),
+      h('label', { for: 'other', title: 'Needs a patient id' }, otherBox, ' Other types only (needs a patient id)'),
+      h('button', {}, 'Filter'), link('#/records', 'clear')),
+    other && h('p', {}, 'Showing record types that have no section of their own on ', patientLink(patientId), "'s page."),
+    h('p', { class: 'muted' }, list.filtersApplied.join(' ')),
+    pager(list.pagination, (o) => hrefFor({ ...filters, other }, o)),
     table(['Record', 'Patient', 'What', 'Value', 'Status', 'Date', 'Ver.'], list.data.map((r) => ({
       href: `#/record/${r.resourceType}/${encodeURIComponent(r.id)}`,
       cells: [`${r.resourceType}/${r.id}`, patientLink(r.patientId), dash(r.display), valuesText(r) || '–', tag(r.status), dash(r.date), r.version],
     })), { empty: 'No records match.' }),
+    pager(list.pagination, (o) => hrefFor({ ...filters, other }, o)),
   );
 }
 
 async function recordScreen(type, id) {
   const base = `/records/${encodeURIComponent(type)}/${encodeURIComponent(id)}`;
   const [r, history] = await Promise.all([get(`${base}?includeRaw=true`), get(`${base}/history`)]);
-  const box = h('textarea', { spellcheck: 'false', 'aria-label': 'Record' }, JSON.stringify(r.raw, null, 2));
+  const box = recordBox(JSON.stringify(r.raw, null, 2), { 'aria-label': 'Record' });
   const who = whoAndWhy();
   const out = h('div');
   const adminBase = `/admin${base}`;

@@ -38,3 +38,23 @@ test('lists, filters and errors work over HTTP with real data', async () => {
     assert.equal((await api.get('/records?limit=0')).status, 400);
   } finally { await api.close(); }
 });
+
+test('other record types are listed, filtered and paged over HTTP', async () => {
+  const services = loadedServices();
+  const jane = { reference: 'Patient/jane-doe' };
+  services.ingest.loadLines([
+    { resourceType: 'Immunization', id: 'im1', status: 'completed', patient: jane, vaccineCode: { text: 'Influenza' }, occurrenceDateTime: '2024-10-01' },
+    { resourceType: 'AllergyIntolerance', id: 'al1', patient: jane, code: { text: 'Penicillin' }, recordedDate: '2024-02-01' },
+  ].map((r) => JSON.stringify(r)), 'test');
+  const api = await serve(services);
+  try {
+    const all = await api.get('/patients/jane-doe/other');
+    assert.deepEqual(all.body.data.map((r) => `${r.resourceType}/${r.id}`), ['Immunization/im1', 'AllergyIntolerance/al1']);
+    assert.equal(all.body.awaitingReview.length, 3);
+    assert.deepEqual((await api.get('/patients/jane-doe/other?type=AllergyIntolerance')).body.data.map((r) => r.id), ['al1']);
+    const paged = await api.get('/patients/jane-doe/other?limit=1&offset=1');
+    assert.deepEqual([paged.body.data.map((r) => r.id), paged.body.pagination], [['al1'], { total: 2, limit: 1, offset: 1 }]);
+    const summary = await api.get('/patients/jane-doe/summary');
+    assert.equal(summary.body.totals.otherRecords, 2);
+  } finally { await api.close(); }
+});

@@ -184,8 +184,9 @@ on request with `?includeRaw=true`.
 | `GET /health` | `{"status":"ok"}` |
 | `GET /patients` | Patients. Filters: `name` (any part, case ignored), `gender` |
 | `GET /patients/:id` | One patient |
-| `GET /patients/:id/summary` | Active conditions, active medications, the latest result for each test, recent procedures, and anything awaiting review |
+| `GET /patients/:id/summary` | A snapshot: active conditions, active medications, the latest result for each test, the newest 5 procedures and 5 documents, the newest 20 records of any other FHIR type, and anything awaiting review. `totals` gives the full count behind each capped section |
 | `GET /patients/:id/conditions` | That patient's records of one type. The same pattern works for `medications`, `observations`, `procedures` and `documents`. Filters: `status`, `code`, `from`, `to` |
+| `GET /patients/:id/other` | That patient's records of every other FHIR type (e.g. allergies, immunizations). Same filters, plus `type` to pick one |
 | `GET /records` | Records across patients. Filters: `type`, `patientId`, `status`, `code`, `from`, `to` |
 | `GET /records/:type/:id` | One record. Add `?includeRaw=true` for the original FHIR resource |
 | `GET /records/:type/:id/history` | Every version the record has had, with who changed it and why |
@@ -205,6 +206,10 @@ curl -s "localhost:3000/patients/noah-wyle/observations?code=4548-4&from=2025-01
 ```
 
 ```bash
+curl -s "localhost:3000/patients/noah-wyle/other?type=Immunization&limit=20&offset=20"
+```
+
+```bash
 curl -s "localhost:3000/records?type=Condition&status=active&limit=10"
 ```
 
@@ -212,7 +217,7 @@ curl -s "localhost:3000/records?type=Condition&status=active&limit=10"
 curl -s "localhost:3000/records/Procedure/proc-ti-001?includeRaw=true"
 ```
 
-**Awaiting review.** Every patient-scoped response (`summary` and the five
+**Awaiting review.** Every patient-scoped response (`summary` and the six
 collections) includes an `awaitingReview` list: records that were held and that
 name this patient. It is there so nobody takes the lists as complete when
 something is waiting. For example, Noah Wyle's medications list shows two
@@ -264,8 +269,8 @@ the endpoints above.
 | --- | --- |
 | Review queue | See counts by reason and everything that arrived, filtered by status (held by default). Click an entry to open it. |
 | Entry | See why it was held, the likely patient, the record as received and its status history. Edit the record and **Resubmit**, or **Dismiss** it. |
-| Patients → a patient | Search patients. A patient's page shows what is awaiting review, their summary, and their audit trail. |
-| Records → a record | Filter records. A record's page shows its fields and version history. Edit and **Save as new version**, or **Retract**. |
+| Patients → a patient | Search patients. A patient's page shows what is awaiting review, their summary, and their audit trail. Capped sections say "showing 5 of 12" and link to the full list. |
+| Records → a record | Filter records by type, patient, status, code and dates, 50 per page with Previous / Next. "Other types only" lists a patient's records of types without a section of their own. A record's page shows its fields and version history. Edit and **Save as new version**, or **Retract**. |
 
 Every action asks for your name and a note; the name is remembered in the
 browser. After an action the page shows the result, for example `applied`, or
@@ -452,6 +457,9 @@ only dependency, so `npm install` never has to compile anything.
 - **Reads are not audited**, only writes.
 - **Only a few base-FHIR required fields are enforced** (those in the table
   above), not every one.
+- **Other FHIR types are shown generically.** The summary lists them under
+  `otherRecords` and at `/patients/:id/other` with their common fields (status, date, and a label taken
+  from the record's code-like field); there is no type-specific handling.
 - **`node:sqlite` is marked experimental in Node 22.** The start and test
   scripts silence that one warning.
 - **Single process, synchronous database calls.** Fine at this scale; a large

@@ -4,6 +4,8 @@
 
 // Types we understand in detail. Each must be linked to a patient.
 const CLINICAL_TYPES = ['Condition', 'Observation', 'MedicationRequest', 'Procedure', 'DocumentReference'];
+// Types with their own section in a patient's views; every other type is listed under "other".
+const PATIENT_SECTION_TYPES = ['Patient', ...CLINICAL_TYPES];
 // Types that are stored but never linked to a patient.
 const UNLINKED_TYPES = ['Patient', 'Binary'];
 
@@ -20,8 +22,23 @@ function conceptOf(resource) {
   switch (resource.resourceType) {
     case 'MedicationRequest': return obj(resource.medicationCodeableConcept);
     case 'DocumentReference': return obj(resource.type);
-    default: return obj(resource.code);
+    case 'Condition':
+    case 'Observation':
+    case 'Procedure': return obj(resource.code);
+    default: return genericConcept(resource);
   }
+}
+
+// For FHIR types we have no specific support for: `code` if there is one, otherwise the first
+// field named like a code (Immunization.vaccineCode, MedicationStatement.medicationCodeableConcept),
+// otherwise `type`. This only provides a label; it is never used to accept or hold a record.
+function genericConcept(resource) {
+  const looksLikeConcept = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && ('coding' in v || 'text' in v);
+  if (looksLikeConcept(resource.code)) return resource.code;
+  const named = Object.keys(resource).find((k) => /(Code|CodeableConcept)$/.test(k) && looksLikeConcept(resource[k]));
+  if (named) return resource[named];
+  const type = Array.isArray(resource.type) ? resource.type[0] : resource.type;
+  return looksLikeConcept(type) ? type : {};
 }
 
 // A FHIR CodeableConcept → the clinic's own label plus the first code.
@@ -124,6 +141,6 @@ function normalize(resource) {
 }
 
 module.exports = {
-  CLINICAL_TYPES, UNLINKED_TYPES, obj, arr, str,
+  CLINICAL_TYPES, UNLINKED_TYPES, PATIENT_SECTION_TYPES, obj, arr, str,
   normalize, readConcept, conceptOf, dateFields, patientReference, patientName, observationValues,
 };

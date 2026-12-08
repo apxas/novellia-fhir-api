@@ -138,3 +138,16 @@ test('unknown routes return a JSON 404', () => withApp({}, async (api) => {
   assert.equal(res.status, 404);
   assert.equal(res.body.error.code, 'not_found');
 }));
+
+test('GET /patients/:id/other lists types without a collection of their own, with the usual filters plus type', () =>
+  withApp({ 'patients.get': { id: 'p1' }, 'patients.awaitingReview': [{ inboundId: 7 }], 'records.search': { ...page([{ id: 'im1' }]), filtersApplied: [] } }, async (api, s) => {
+    const excludeTypes = ['Patient', 'Condition', 'Observation', 'MedicationRequest', 'Procedure', 'DocumentReference'];
+    const res = await api.get('/patients/p1/other?status=completed&from=2024-01-01&limit=10&offset=20');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.data, [{ id: 'im1' }]);
+    assert.deepEqual(res.body.awaitingReview, [{ inboundId: 7 }]);
+    assert.deepEqual(s.lastCall('records.search').args[0], { excludeTypes, patientId: 'p1', status: 'completed', from: '2024-01-01', limit: 10, offset: 20 });
+    await api.get('/patients/p1/other?type=Immunization');
+    assert.deepEqual(s.lastCall('records.search').args[0], { excludeTypes, type: 'Immunization', patientId: 'p1', limit: 50, offset: 0 });
+    assert.equal((await api.get('/patients/p1/other?limit=0')).status, 400);
+  }));

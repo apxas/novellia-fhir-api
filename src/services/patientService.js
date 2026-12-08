@@ -1,5 +1,5 @@
 // Reads patients, and builds the per-patient summary.
-const { normalize } = require('../fhir/normalize');
+const { normalize, PATIENT_SECTION_TYPES } = require('../fhir/normalize');
 
 const toPatient = (row) => ({
   id: row.id,
@@ -66,12 +66,22 @@ function createPatientService(db, records) {
       if (!latestByCode.has(key)) latestByCode.set(key, o);
     }
 
+    // The summary is a snapshot: these three sections show only the newest few. `totals` says how many
+    // there are in all; the full, filterable lists are the patient's procedures, documents and other collections.
+    const procedures = live('Procedure');
+    const documents = live('DocumentReference');
+    // Records of any other FHIR type that name this patient (allergies, immunizations, ...).
+    const other = records.search({ patientId, excludeTypes: PATIENT_SECTION_TYPES, limit: 20, offset: 0 });
+
     return {
       patient,
       activeConditions: live('Condition', "AND status IN ('active', 'recurrence', 'relapse')"),
       activeMedications: live('MedicationRequest', "AND status = 'active'"),
       latestObservations: [...latestByCode.values()],
-      recentProcedures: live('Procedure').slice(0, 5),
+      recentProcedures: procedures.slice(0, 5),
+      recentDocuments: documents.slice(0, 5),
+      otherRecords: other.data,
+      totals: { recentProcedures: procedures.length, recentDocuments: documents.length, otherRecords: other.pagination.total },
       awaitingReview: awaitingReview(patientId),
     };
   }

@@ -66,13 +66,17 @@ function createRecordService(db) {
     };
   }
 
-  // filters: { type, patientId, status, code, from, to, limit, offset }. Newest first.
-  function search({ type, patientId, status, code, from, to, limit = 50, offset = 0 } = {}) {
+  // filters: { type, excludeTypes, patientId, status, code, from, to, limit, offset }. Newest first.
+  function search({ type, excludeTypes, patientId, status, code, from, to, limit = 50, offset = 0 } = {}) {
     const where = [];
     const params = [];
     const filtersApplied = [];
     const add = (sql, value) => { where.push(sql); params.push(value); };
     if (type) add('resource_type = ?', type);
+    if (excludeTypes && excludeTypes.length > 0) {
+      where.push(`resource_type NOT IN (${excludeTypes.map(() => '?').join(', ')})`);
+      params.push(...excludeTypes);
+    }
     if (patientId) add('patient_id = ?', patientId);
     if (code) add('code = ?', code);
     if (from) add('substr(date, 1, 10) >= ?', from);

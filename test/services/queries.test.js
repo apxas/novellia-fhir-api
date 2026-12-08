@@ -105,3 +105,49 @@ test('records.history: one version for an untouched record, null for an unknown 
   assert.ok(Number.isInteger(h[0].inboundId));
   assert.equal(s.records.history('Observation', 'nope'), null);
 });
+
+test('patients.summary: recent documents and records of any other FHIR type', () => {
+  const { realServices, lines, patient } = require('../helpers');
+  const s = realServices();
+  const jane = { reference: 'Patient/jane-doe' };
+  const doc = (id, date, status = 'current') => ({ resourceType: 'DocumentReference', id, status, type: { text: 'Clinical Note' }, subject: jane, date,
+    content: [{ attachment: { contentType: 'text/plain', data: Buffer.from(`text of ${id}`).toString('base64') } }] });
+  s.ingest.loadLines(lines(patient(), doc('d1', '2025-01-05T08:00:00Z'), doc('d2', '2025-03-01T08:00:00Z'), doc('d3', '2025-04-01T08:00:00Z', 'entered-in-error'),
+    { resourceType: 'AllergyIntolerance', id: 'al1', patient: jane, code: { text: 'Penicillin' }, recordedDate: '2024-02-01' },
+    { resourceType: 'Immunization', id: 'im1', status: 'completed', patient: jane, vaccineCode: { text: 'Influenza' }, occurrenceDateTime: '2024-10-01' },
+    { resourceType: 'Immunization', id: 'im2', status: 'entered-in-error', patient: jane, occurrenceDateTime: '2024-11-01' }), 'test');
+  const sum = s.patients.summary('jane-doe');
+  assert.deepEqual(sum.recentDocuments.map((d) => [d.id, d.display, d.attachments[0].text]),
+    [['d2', 'Clinical Note', 'text of d2'], ['d1', 'Clinical Note', 'text of d1']]);
+  assert.deepEqual(sum.otherRecords.map((r) => [r.resourceType, r.id, r.display, r.date]),
+    [['Immunization', 'im1', 'Influenza', '2024-10-01'], ['AllergyIntolerance', 'al1', 'Penicillin', '2024-02-01']]);
+  assert.deepEqual(sum.totals, { recentProcedures: 0, recentDocuments: 2, otherRecords: 2 });
+  const empty = loadedServices().patients.summary('li-chen');
+  assert.deepEqual([empty.recentDocuments, empty.otherRecords], [[], []]);
+});
+
+test('the summary caps its recent sections and says how many there are in all; the other collection pages through the rest', () => {
+  const { realServices, lines, patient } = require('../helpers');
+  const s = realServices();
+  const jane = { reference: 'Patient/jane-doe' };
+  const day = (n) => `2024-01-${String(n).padStart(2, '0')}`;
+  const shots = Array.from({ length: 23 }, (_, i) => ({ resourceType: 'Immunization', id: `im${i + 1}`, status: 'completed', patient: jane,
+    vaccineCode: { text: 'Influenza' }, occurrenceDateTime: day(i + 1) }));
+  const procedures = Array.from({ length: 7 }, (_, i) => ({ resourceType: 'Procedure', id: `pr${i + 1}`, status: 'completed', subject: jane,
+    code: { coding: [{ code: `c${i}` }], text: 'Check-up' }, performedDateTime: day(i + 1) }));
+  s.ingest.loadLines(lines(patient(), ...shots, ...procedures,
+    { resourceType: 'AllergyIntolerance', id: 'al1', patient: jane, code: { text: 'Penicillin' }, recordedDate: '2023-06-01' }), 'test');
+
+  const sum = s.patients.summary('jane-doe');
+  assert.deepEqual([sum.recentProcedures.length, sum.otherRecords.length], [5, 20]);
+  assert.deepEqual(sum.totals, { recentProcedures: 7, recentDocuments: 0, otherRecords: 24 });
+
+  const exclude = ['Patient', 'Condition', 'Observation', 'MedicationRequest', 'Procedure', 'DocumentReference'];
+  const page2 = s.records.search({ patientId: 'jane-doe', excludeTypes: exclude, limit: 20, offset: 20 });
+  assert.deepEqual(page2.pagination, { total: 24, limit: 20, offset: 20 });
+  assert.deepEqual(page2.data.map((r) => r.id), ['im3', 'im2', 'im1', 'al1']);
+  const allergies = s.records.search({ patientId: 'jane-doe', excludeTypes: exclude, type: 'AllergyIntolerance', limit: 20, offset: 0 });
+  assert.deepEqual(allergies.data.map((r) => r.id), ['al1']);
+  const january = s.records.search({ patientId: 'jane-doe', excludeTypes: exclude, from: '2024-01-10', to: '2024-01-12', limit: 20, offset: 0 });
+  assert.deepEqual(january.data.map((r) => r.id), ['im12', 'im11', 'im10']);
+});

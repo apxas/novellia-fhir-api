@@ -62,6 +62,21 @@ Details settled while building the services (stage 4):
 - `from` / `to` compare the first 10 characters of the stored date; records without a date are excluded when either is given.
 - For an applied-with-warnings inbound entry, `reason_code` holds the first warning code.
 
+Added after stage 5:
+
+- Admin page (`public/admin.html`): a static page over the admin endpoints, served by the app at `/admin.html`.
+- `src/server.js` reports a failed start (e.g. port in use) and exits non-zero; Express 5 passes listen errors to the callback.
+- The patient summary also has `recentDocuments` (latest five) and `otherRecords` (up to 20 records of any type not shown
+  in another section, newest first), both excluding entered-in-error, and `totals` with the full count behind each
+  capped section. The admin patient page shows both.
+- `GET /patients/:id/other`: a sixth patient collection for every type without one of its own, with the usual filters
+  and paging plus `type`. `records.search` takes `excludeTypes` for it. Other types take their label from `code`, else a
+  field named `*Code` / `*CodeableConcept`, else `type`.
+- Admin Records screen: date filters, 50 per page with Previous / Next, and an "other types only" mode.
+- Scope stops here. Considered and deliberately not built (kept on branch `backup/document-checks` and in a git stash):
+  stricter DocumentReference checks at the gate, a "convert note to DocumentReference" button, and a general
+  check / suggested-fixes / type-change tool.
+
 Supported types (patient link required): Condition, Observation, MedicationRequest,
 Procedure, DocumentReference. Also Patient and Binary (no patient link).
 DocumentReference inlines `text/*` content from its Binary.
@@ -128,6 +143,7 @@ Consumer:
 | `GET /patients/:id` | |
 | `GET /patients/:id/summary` | active conditions, active medications, latest value per test, recent procedures, awaitingReview |
 | `GET /patients/:id/{conditions,medications,observations,procedures,documents}` | `status`, `code`, `from`, `to`, `limit`, `offset` |
+| `GET /patients/:id/other` | every other type; same filters plus `type` |
 | `GET /records` | `type`, `patientId`, `status`, `code`, `from`, `to`, `limit`, `offset` |
 | `GET /records/:type/:id` | `?includeRaw=true` adds original FHIR |
 | `GET /records/:type/:id/history` | all versions |
@@ -194,4 +210,5 @@ test/e2e.test.js         real app + real services + sample file
 - "First arrival wins" for duplicates is file order, which may be arbitrary.
 - Held records are invisible to users unless they name a patient exactly or by case-only match.
 - No auth; admin endpoints are unprotected.
+- Only Observation's required code is enforced; other base-FHIR required fields are not.
 - `node:sqlite` is marked experimental in Node 22.
