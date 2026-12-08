@@ -29,6 +29,7 @@
   .rejected, .entered-in-error { color: var(--bad); }
   .applied { color: var(--ok); }
   .dismissed, .superseded, .unchanged { color: var(--muted); }
+  .tag.warning { margin-left: 6px; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
   dt { color: var(--muted); }
   dd { margin: 0; overflow-wrap: anywhere; }
@@ -96,6 +97,9 @@ const recordLink = (type, id) => link(`#/record/${encodeURIComponent(type)}/${en
 const inboundLink = (id) => link(`#/inbound/${id}`, `#${id}`);
 // A monospace box for a record, tall enough to show all of it (up to 60 lines; longer records scroll).
 const recordBox = (text, attrs = {}) => h('textarea', { spellcheck: 'false', rows: Math.min(text.split('\n').length + 1, 60), ...attrs }, text);
+// A record's label, followed by an amber tag for each warning it was applied with (e.g. missing_code).
+const labelWithWarnings = (r) => h('span', {}, r.display || h('span', { class: 'muted' }, 'unspecified'),
+  (r.warnings || []).map((w) => h('span', { class: 'tag applied_with_warnings warning', title: 'Applied with this warning' }, `⚠ ${w}`)));
 const notice = (text, kind = '') => h('div', { class: `notice ${kind}` }, text);
 const reasonText = (code, detail) => [code, detail].filter(Boolean).join(' — ') || '–';
 // Previous / Next links for a paged list. `hrefFor(offset)` builds the link for another page.
@@ -279,7 +283,7 @@ async function patientScreen(id) {
   const [s, audit] = await Promise.all([get(`/patients/${path}/summary`), get(`/admin/patients/${path}/audit`)]);
   const records = (items, extra) => table(['Record', 'What', extra ? 'Value' : 'Status', 'Date'], items.map((r) => ({
     href: `#/record/${r.resourceType}/${encodeURIComponent(r.id)}`,
-    cells: [`${r.resourceType}/${r.id}`, r.display || h('span', { class: 'muted' }, 'unspecified'), extra ? extra(r) : tag(r.status), dash(r.date)],
+    cells: [`${r.resourceType}/${r.id}`, labelWithWarnings(r), extra ? extra(r) : tag(r.status), dash(r.date)],
   })), { empty: 'None.' });
 
   // A capped section: says how many there are in all and links to the full, filterable list.
@@ -354,7 +358,7 @@ async function recordsScreen(params) {
     pager(list.pagination, (o) => hrefFor({ ...filters, other }, o)),
     table(['Record', 'Patient', 'What', 'Value', 'Status', 'Date', 'Ver.'], list.data.map((r) => ({
       href: `#/record/${r.resourceType}/${encodeURIComponent(r.id)}`,
-      cells: [`${r.resourceType}/${r.id}`, patientLink(r.patientId), dash(r.display), valuesText(r) || '–', tag(r.status), dash(r.date), r.version],
+      cells: [`${r.resourceType}/${r.id}`, patientLink(r.patientId), labelWithWarnings(r), valuesText(r) || '–', tag(r.status), dash(r.date), r.version],
     })), { empty: 'No records match.' }),
     pager(list.pagination, (o) => hrefFor({ ...filters, other }, o)),
   );
@@ -379,7 +383,7 @@ async function recordScreen(type, id) {
       r.values && r.values.length > 0 && ['Value', valuesText(r)],
       ['Date', dash(r.date)],
       ['Version', `${r.version}, updated ${when(r.updatedAt)}`],
-      r.warnings.length > 0 && ['Warnings', r.warnings.map((w) => h('span', { class: 'tag applied_with_warnings' }, w))],
+      r.warnings.length > 0 && ['Warnings', r.warnings.map((w) => h('span', { class: 'tag applied_with_warnings warning' }, `⚠ ${w}`))],
     ]),
     h('h2', {}, 'Update or retract'),
     h('p', { class: 'muted' }, 'Updating saves the record below as a new version, after the same checks as incoming data. Retracting marks it entered-in-error; nothing is deleted.'),
